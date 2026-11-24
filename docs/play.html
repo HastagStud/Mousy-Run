@@ -288,7 +288,18 @@ const banner = document.getElementById('banner');
 // The play area is the viewport minus this strip; AdSense H5 Games Ads
 // fills #adSlot once approved. Until then the strip stays empty.
 const AD_STRIP_H = 50;
-let W = innerWidth, H = innerHeight - AD_STRIP_H;
+function viewH(){
+  // Visible height, not the layout height. On iPad Chrome (WKWebView)
+  // innerHeight can report taller than what's actually visible
+  // (toolbar/dock area), which sizes the canvas too tall and pushes
+  // the ground below the fold — the pushed version's bottom was cut
+  // off in landscape. visualViewport.height is the true visible
+  // height when present; clientHeight is the visible content height.
+  if (window.visualViewport && window.visualViewport.height) return window.visualViewport.height;
+  if (document.documentElement && document.documentElement.clientHeight) return document.documentElement.clientHeight;
+  return window.innerHeight;
+}
+let W = innerWidth, H = viewH() - AD_STRIP_H;
 function fitCanvas(){
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = W * dpr; canvas.height = H * dpr;
@@ -822,10 +833,17 @@ addEventListener('resize', () => {
   // change). A height-only change is iOS Safari's URL bar hiding or
   // showing when Jack taps the screen — rebuilding there regenerates
   // every platform at random, so the platforms visibly jump. A height
-  // change just resizes the canvas; the world stays put.
-  const newW = innerWidth, newH = innerHeight - AD_STRIP_H;
+  // change just resizes the canvas; the world stays put. The ground
+  // is re-pinned to the new bottom so it can't end up below the fold.
+  const newW = innerWidth, newH = viewH() - AD_STRIP_H;
   if (newW !== W){ W = newW; H = newH; buildWorld(); fitCanvas(); reset(); }
-  else { H = newH; fitCanvas(); }
+  else { H = newH; groundY = H - 44; if (S.surface === GROUND) S.y = groundY; fitCanvas(); }
+});
+if (window.visualViewport && window.visualViewport.addEventListener) window.visualViewport.addEventListener('resize', () => {
+  // iOS toolbar show/hide changes the visible height without always
+  // firing a window resize — re-run the same height handling.
+  const newH = viewH() - AD_STRIP_H;
+  if (newH !== H){ H = newH; groundY = H - 44; if (S.surface === GROUND) S.y = groundY; fitCanvas(); }
 });
 
 // ---------- state ----------
