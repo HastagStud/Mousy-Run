@@ -2330,6 +2330,20 @@ function tick(now){
             S.y = groundY;
           } else { // platform
             S.y = S.surface.y;
+            // Screen-edge platform (Jack 2026-11-29): a platform
+            // whose end IS the screen edge (x1 = 0 / x2 = W) has
+            // no gap there — it just runs to the screen boundary
+            // (every generated row's first segment starts at 0 and
+            // its last ends at W). Running off it should turn him
+            // around, like the ground does at the screen edges —
+            // not drop him off the screen. A platform ending at a
+            // real gap edge still drops him (the helping-hand
+            // revert, Jack 2026-11-05). Exact equality: a platform
+            // extending PAST the screen (x2 > W) is not a
+            // screen-edge platform — clamping it would teleport
+            // him off it.
+            if (S.dir > 0 && S.surface.x2 === W && S.x > W - 28){ S.x = W - 28; S.dir = -1; }
+            else if (S.dir < 0 && S.surface.x1 === 0 && S.x < 28){ S.x = 28; S.dir = 1; }
             // He can run off the platform's edge again (Jack
             // 2026-11-05, reverting the helping hand): past the
             // edge he falls. The mount check above runs first, so
