@@ -19,6 +19,22 @@
 <link rel="apple-touch-icon" href="IMG_0036.png">
 <link rel="icon" type="image/png" href="IMG_0036.png">
 <meta name="apple-mobile-web-app-title" content="Mousy Run">
+<!-- PWA (Jack 2026-12-08): installable as an app on iPhone. The
+     manifest + service worker make it open full-screen from the
+     home screen and work offline. iOS installs via Share > Add to
+     Home Screen (there is no automatic install prompt on iPhone). -->
+<link rel="manifest" href="manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#ff7a1a">
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&display=swap" rel="stylesheet">
@@ -133,6 +149,17 @@
       <section class="play-cta" aria-label="Play Mousy Run">
         <a class="play-btn" href="mouse-game-home-play.html" target="_blank" rel="noopener">PLAY</a>
         <p class="game-note">Opens the game in a new tab. Free to play, no download, no sign-up. Works with a finger or a mouse.</p>
+      </section>
+
+      <section class="card" id="get-the-app">
+        <h2>Get the App (iPhone)</h2>
+        <p><b>For iPhone users:</b> add Mousy Run to your home screen and it opens full-screen like an app — no browser bar, and it works offline.</p>
+        <ul class="rules">
+          <li><span class="dot one">1</span><b>Open the game.</b> Tap PLAY above.</li>
+          <li><span class="dot green">2</span><b>Tap Share.</b> The square with the arrow pointing up, at the bottom of Safari.</li>
+          <li><span class="dot amber">3</span><b>Tap Add to Home Screen</b>, then tap Add.</li>
+          <li><span class="dot cat">4</span><b>Play from your home screen.</b> Tap the Mousy Run icon and it opens like an app.</li>
+        </ul>
       </section>
 
       <section class="card" id="how-to-play">

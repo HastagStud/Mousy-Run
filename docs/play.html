@@ -15,6 +15,24 @@
   gtag('config', 'G-46LVG84R2G');
 </script>
 <title>Mouse Ramp — Endless</title>
+<!-- PWA (Jack 2026-12-08): installable as an app on iPhone. The
+     manifest + service worker make it open full-screen from the
+     home screen and work offline. iOS installs via Share > Add to
+     Home Screen. -->
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="IMG_0036.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mousy Run">
+<meta name="theme-color" content="#ff7a1a">
+<script type="text/javascript">
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&family=Chewy&display=swap" rel="stylesheet">
@@ -146,6 +164,27 @@
     border-radius:10px; background:#fff; color:#5a4632; margin-bottom:12px; }
   #boostPanel button { border:1px solid #c9b896; background:#fff8ea; color:#5a4632;
     border-radius:999px; padding:7px 16px; font-size:13px; margin:0 4px; }
+  /* Recording (QA tool, Jack 2026-11-30): REC and Play Recording sit
+     under BOOST. REC captures the game canvas; Play Recording plays
+     the last take back inside the game (a <video> overlay). Video
+     only — the points counter and buttons are DOM, not canvas, so
+     they are not in the take. */
+  #recBtn { position:fixed; top:calc(136px + env(safe-area-inset-top)); right:12px;
+    border:1px solid #c9b896; background:rgba(255,248,234,.88); color:#5a4632;
+    border-radius:999px; padding:7px 14px; font-size:13px; }
+  #recBtn.recOn { background:#ffe1e1; border-color:#d33; color:#b00; }
+  #playRecBtn { position:fixed; top:calc(178px + env(safe-area-inset-top)); right:12px;
+    border:1px solid #c9b896; background:rgba(255,248,234,.88); color:#5a4632;
+    border-radius:999px; padding:7px 14px; font-size:13px; }
+  #playRecBtn:disabled { opacity:.45; }
+  #recPanel { position:fixed; left:12px; right:12px; top:calc(60px + env(safe-area-inset-top)); bottom:calc(60px + env(safe-area-inset-bottom));
+    background:rgba(255,255,255,.97); border:2px solid #c9b896; border-radius:16px;
+    padding:12px; display:none; z-index:10; }
+  #recVideo { width:100%; height:calc(100% - 44px); box-sizing:border-box;
+    border-radius:8px; background:#000; }
+  #recPanel button { border:1px solid #c9b896; background:#fff8ea; color:#5a4632;
+    border-radius:999px; padding:7px 14px; font-size:13px; margin-right:8px; }
+  #recStatus { font-size:12px; color:#7a6a55; }
 </style>
 </head>
 <body>
@@ -162,18 +201,21 @@
 <div id="logPanel"><textarea id="logText" readonly></textarea><div><button id="logCopy" type="button">Copy log</button><button id="logClose" type="button">Close</button><span id="logStatus"></span></div></div>
 <button id="boostBtn" type="button">BOOST</button>
 <div id="boostPanel"><b>Boost points (test only)</b><p>Jump to a point total to see the cats for that stage — no need to play there.</p><select id="boostSelect"><option value="0">0 — No cats (start)</option><option value="5" selected>5 — Orange Tabby appears</option><option value="20">20 — + Black Cat</option><option value="50">50 — + Cream Calico</option><option value="100">100 — + White Cat (all 4)</option><option value="150">150 — up to 2 cats per row</option><option value="200">200 — up to 3 cats per row</option><option value="250">250 — up to 4 cats per row</option></select><div><button id="boostApply" type="button">Boost</button><button id="boostClose" type="button">Close</button></div></div>
+<button id="recBtn" type="button">● REC</button>
+<button id="playRecBtn" type="button">Play Recording</button>
+<div id="recPanel"><video id="recVideo" controls playsinline></video><div><button id="recClose" type="button">Close</button><span id="recStatus"></span></div></div>
 <script>
 "use strict";
-// QA TOOLS (Jack 2026-11-11): Reset, LOG and BOOST are test
-// tools, not part of the real game. Keep the components, hide
-// the buttons: flip this to false and the three buttons on the
-// right disappear (their panels stay in the code, just
-// unreachable from the screen). The developer flips it per
+// QA TOOLS (Jack 2026-11-11): Reset, LOG, BOOST, REC and Play
+// Recording are test tools, not part of the real game. Keep the
+// components, hide the buttons: flip this to false and the five
+// buttons on the right disappear (their panels stay in the code,
+// just unreachable from the screen). The developer flips it per
 // environment — true while Jack is testing, false for the
 // real game. The home icon is not a QA tool; it always shows.
 const QA_TOOLS = false;
 if (!QA_TOOLS){
-  for (const id of ['reset', 'logBtn', 'boostBtn']){
+  for (const id of ['reset', 'logBtn', 'boostBtn', 'recBtn', 'playRecBtn']){
     const el = document.getElementById(id);
     if (el && el.style) el.style.display = 'none';
   }
@@ -301,6 +343,7 @@ function viewH(){
 }
 let W = innerWidth, H = viewH() - AD_STRIP_H;
 function fitCanvas(){
+  if (W <= 0 || H <= 0) return; // never size the canvas to nothing (rotation transient)
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = W * dpr; canvas.height = H * dpr;
   canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
@@ -835,14 +878,22 @@ addEventListener('resize', () => {
   // every platform at random, so the platforms visibly jump. A height
   // change just resizes the canvas; the world stays put. The ground
   // is re-pinned to the new bottom so it can't end up below the fold.
+  // Rotation guard (Jack 2026-12-03): mid-flip the browser can report
+  // a bogus height (zero) — ignore it, or the canvas is sized to
+  // nothing and the game looks frozen. The real dimensions arrive on
+  // the next resize. (reset() already rebuilds the world, so no
+  // separate buildWorld() call here.)
   const newW = innerWidth, newH = viewH() - AD_STRIP_H;
-  if (newW !== W){ W = newW; H = newH; buildWorld(); fitCanvas(); reset(); }
+  if (newW <= 0 || newH <= 0) return;
+  if (newW !== W){ W = newW; H = newH; fitCanvas(); reset(); }
   else { H = newH; groundY = H - 44; if (S.surface === GROUND) S.y = groundY; fitCanvas(); }
 });
 if (window.visualViewport && window.visualViewport.addEventListener) window.visualViewport.addEventListener('resize', () => {
   // iOS toolbar show/hide changes the visible height without always
   // firing a window resize — re-run the same height handling.
+  // (Same rotation guard: ignore a bogus zero height.)
   const newH = viewH() - AD_STRIP_H;
+  if (newH <= 0) return;
   if (newH !== H){ H = newH; groundY = H - 44; if (S.surface === GROUND) S.y = groundY; fitCanvas(); }
 });
 
@@ -998,6 +1049,88 @@ function boostToRow(target){
     if (panel) panel.style.display = 'none';
   });
   if (close && close.addEventListener) close.addEventListener('click', () => { if (panel) panel.style.display = 'none'; });
+})();
+// Recording (QA tool, Jack 2026-11-30): REC captures the game canvas
+// (captureStream + MediaRecorder) and Play Recording plays the last
+// take back inside the game in a <video> overlay — nothing is
+// downloaded and no file leaves the device; the take lives in memory
+// until the page is reloaded. Video only, no sound; the points
+// counter and buttons are DOM, so they are not in the take. Guarded
+// throughout: on a browser without MediaRecorder/captureStream REC
+// just reports that instead of breaking, and the harness (no
+// MediaRecorder) sees the same safe path.
+let recMedia = null, recChunks = [], recURL = null, recActive = false;
+function recSupported(){ return typeof MediaRecorder !== 'undefined' && !!(canvas && canvas.captureStream); }
+function recPickType(){
+  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+  for (const t of ['video/mp4', 'video/webm;codecs=vp9', 'video/webm']){
+    try { if (MediaRecorder.isTypeSupported(t)) return t; } catch (e){}
+  }
+  return '';
+}
+function recStatus(msg){
+  const s = document.getElementById('recStatus');
+  if (s) s.textContent = msg;
+}
+function recSetBtn(){
+  const btn = document.getElementById('recBtn');
+  if (!btn) return;
+  btn.textContent = recActive ? '■ STOP' : '● REC';
+  if (btn.classList){ if (recActive) btn.classList.add('recOn'); else btn.classList.remove('recOn'); }
+}
+function recStart(){
+  if (recActive) return;
+  if (!recSupported()){ recStatus('Recording is not supported in this browser.'); return; }
+  try {
+    recChunks = [];
+    const stream = canvas.captureStream(30);
+    const type = recPickType();
+    recMedia = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    recMedia.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+    recMedia.onstop = () => {
+      const mt = (recMedia && recMedia.mimeType) ? recMedia.mimeType : 'video/webm';
+      const blob = new Blob(recChunks, { type: mt });
+      if (recURL && typeof URL !== 'undefined' && URL.revokeObjectURL) URL.revokeObjectURL(recURL);
+      recURL = (typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(blob) : null;
+      const v = document.getElementById('recVideo');
+      if (v && recURL) v.src = recURL;
+      const play = document.getElementById('playRecBtn');
+      if (play) play.disabled = false;
+      recStatus('Saved — tap Play Recording to rewatch.');
+    };
+    recMedia.start();
+    recActive = true;
+    recSetBtn();
+    recStatus('Recording…');
+  } catch (e){ recStatus('Could not start recording.'); }
+}
+function recStop(){
+  if (!recActive) return;
+  recActive = false;
+  recSetBtn();
+  try { if (recMedia && recMedia.state !== 'inactive') recMedia.stop(); } catch (e){}
+}
+(function wireRecUI(){
+  if (typeof document === 'undefined' || !document.getElementById) return;
+  const rec = document.getElementById('recBtn');
+  if (rec && rec.addEventListener) rec.addEventListener('click', () => { recActive ? recStop() : recStart(); });
+  const play = document.getElementById('playRecBtn');
+  if (play){
+    play.disabled = true;
+    if (play.addEventListener) play.addEventListener('click', () => {
+      const panel = document.getElementById('recPanel');
+      const v = document.getElementById('recVideo');
+      if (panel) panel.style.display = 'block';
+      if (v && recURL){ v.src = recURL; if (v.play) v.play(); }
+    });
+  }
+  const close = document.getElementById('recClose');
+  if (close && close.addEventListener) close.addEventListener('click', () => {
+    const panel = document.getElementById('recPanel');
+    const v = document.getElementById('recVideo');
+    if (v && v.pause) v.pause();
+    if (panel) panel.style.display = 'none';
+  });
 })();
 // Cartoonish home icon (Jack 2026-11-11): a little house in the
 // top-left corner. Inside the homescreen's game views the parent's
@@ -2125,7 +2258,7 @@ if (document.addEventListener) document.addEventListener('click', function(){ sn
 // ---------- update ----------
 let last = performance.now();
 function tick(now){
-  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now;
   LT += dt;
   // clouds drift slowly left in screen space, wrapping around
   for (const c of clouds){
@@ -2225,7 +2358,7 @@ function tick(now){
       const worldSteepened = startLock && startLock.finger === S.finger && startLock.mountSy !== undefined && seg && segClimbable({ ax: seg.ax, ay: startLock.mountSy, bx: seg.bx, by: seg.by });
       const nodeWorldSteepened = nodeLock && nodeLock.finger === S.finger && nodeLock.mountSy !== undefined && seg && segClimbable({ ax: seg.ax, ay: nodeLock.mountSy, bx: seg.bx, by: seg.by });
       // if his surface was the finger and it's gone (or turned too steep), he falls
-      if (S.surface.type === 'finger' && S.finger && S.finger !== S.rampFinger && seg !== S.keptSeg && seg !== S.keptSeg2) { S.mode = 'fall'; S.vy = 0; logEvent('FALL', 'reason=new-press-replaced-line at=(' + Math.round(S.x) + ',' + Math.round(S.y) + ') seg=' + segStr(seg)); } // a new press replaced a LIVE line he is climbing: drop him instead of snapping him to the new line. A kept line is never replaced (the climb override above keeps it), so this fires only for live lines
+      if (S.surface.type === 'finger' && S.rampSlot === 'live' && S.finger && S.finger !== S.rampFinger && seg !== S.keptSeg && seg !== S.keptSeg2) { S.mode = 'fall'; S.vy = 0; logEvent('FALL', 'reason=new-press-replaced-line at=(' + Math.round(S.x) + ',' + Math.round(S.y) + ') seg=' + segStr(seg)); } // a new press replaced a LIVE line he is climbing: drop him instead of snapping him to the new line. Only a live climb can be replaced this way — a kept line he is climbing (rampSlot 1/2) keeps climbing via S.climbSeg even after a newer draw replaced it in the kept slot (Jack 2026-11-09), so a third draw while climbing the first must not drop him (Jack 2026-11-30). The seg comparisons stay: a second finger that has not dragged yet returns the kept line, so a mere tap does not drop him.
       else if (S.surface.type === 'finger' && (!seg || (!segClimbable(seg) && !worldSteepened && !nodeWorldSteepened))) { S.mode = 'fall'; S.vy = 0; if (S.rampSlot === 'live') S.spentFinger = S.rampFinger; clearKept(seg); logEvent('FALL', 'reason=departure-spent at=(' + Math.round(S.x) + ',' + Math.round(S.y) + ') seg=' + segStr(seg)); } // ANY departure from a ramp spends the line — a flicker/steepening that drops him can never let him climb back on. EXCEPT world-steepening of a start-locked or node-locked line (see above)
       else {
         let nx = S.x + S.dir * CFG.speed * dt;
@@ -2650,8 +2783,10 @@ function draw(now){
   else if (S.mode === 'fall') src = frames[1];
   else src = frames[Math.floor(S.runT / 0.11) % frames.length];
   const img = IMG[src];
-  const dw = CFG.drawW, dh = dw * 560 / 720;
-  ctx.drawImage(img, S.x - dw * 0.479, S.y - dh * 0.90, dw, dh);
+  if (img && img.naturalWidth){
+    const dw = CFG.drawW, dh = dw * 560 / 720;
+    ctx.drawImage(img, S.x - dw * 0.479, S.y - dh * 0.90, dw, dh);
+  }
 }
 function drawCloud(c){
   // one soft rounded cloud: a flat ellipse body with two puffs on top
@@ -2669,6 +2804,8 @@ globalThis.__endlessTest = { genRowGaps, worstTravel, genRow, pushRow, buildWorl
   TRAP_HALF, TRAP_P, TRAP_MIN_ROW, TRAP_MIN_SEG, TRAP_EDGE,
   CAT_HALF, CAT_P, CAT_MIN_ROW, CAT_MIN_SEG, CAT_EDGE, CAT_DRAW, CAT_COLORS, CAT_FRAMES, catSprite, CAT_COLOR_ROW, CAT_SPEED, catColorsForRow, catMaxForRow, catAt,
   RAMP_PER_ROW, RAMP_MAX_A, QA_TOOLS, reset, boostToRow,
+  recSupported, recStart, recStop,
+  get recActive(){ return recActive; }, get recURL(){ return recURL; },
   getBest, saveBestAndRecord, showPersonalRecord, noteNewBest,
   resetRun: () => { bestRow = 0; points = 0; sessionBest = Math.max(sessionBest, getBest()); runStartBest = sessionBest; prRecordedThisRun = false; runRecordIdx = -1; curA = SCROLL_A; CFG.speed = Math.round(SCROLL_A * SPEED_RATIO); }, // fresh run: base speed, ramp restarts (harness setWorld calls this)
   get curA(){ return curA; },
